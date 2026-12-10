@@ -1,0 +1,16 @@
+const express = require("express");
+
+const User = require("../models/User");
+
+const router = express.Router();
+
+router.get("/", async (request, response, next) => {
+  try {
+    const users = await User.find().sort({ name: 1 });
+    response.json(users);
+  } catch (error) {
+    next(error);
+  }
+});
+
+module.exports = router;
