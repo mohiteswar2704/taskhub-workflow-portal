@@ -34,6 +34,19 @@ function requirePrivilegedActor(request) {
   return actor;
 }
 
+function taskScopeForActor(actor) {
+  return actor.role === "Employee" ? { assigneeId: actor.id } : {};
+}
+
+function assertTaskAccess(task, actor, action) {
+  if (
+    actor.role === "Employee" &&
+    (!task.assigneeId || task.assigneeId.toString() !== actor.id.toString())
+  ) {
+    throw httpError(403, `Employees can only ${action} tasks assigned to them`);
+  }
+}
+
 function validateId(id) {
   if (!mongoose.isValidObjectId(id)) {
     throw httpError(400, "Invalid task id");
@@ -52,9 +65,11 @@ function isVectorIndexError(error) {
 }
 
 async function getTasks(request, response) {
+  const actor = requireActor(request);
   const filters = {};
   if (request.query.status) filters.status = request.query.status;
   if (request.query.priority) filters.priority = request.query.priority;
+  Object.assign(filters, taskScopeForActor(actor));
 
   const tasks = await Task.find(filters)
     .populate("assigneeId")
@@ -64,14 +79,24 @@ async function getTasks(request, response) {
 }
 
 async function createTask(request, response) {
-  const actor = requireActor(request);
+  const actor = requirePrivilegedActor(request);
   const body = request.body || {};
   const title = typeof body.title === "string" ? body.title.trim() : "";
   const description = body.description === undefined ? "" : body.description;
+  const assigneeId = body.assigneeId;
 
   if (!title) throw httpError(400, "title is required");
   if (typeof description !== "string") {
     throw httpError(400, "description must be a string");
+  }
+  if (!mongoose.isValidObjectId(assigneeId)) {
+    throw httpError(400, "A valid Employee assigneeId is required");
+  }
+
+  const assignee = await User.findById(assigneeId);
+  if (!assignee) throw httpError(404, "Assignee not found");
+  if (assignee.role !== "Employee" || !assignee.loginId) {
+    throw httpError(400, "Tasks can be assigned only to active Employee accounts");
   }
 
   const task = new Task({
@@ -79,6 +104,7 @@ async function createTask(request, response) {
     description,
     priority: body.priority ?? "Medium",
     status: body.status ?? "Backlog",
+    assigneeId: assignee._id,
     createdBy: actor.id,
   });
   await task.validate();
@@ -94,6 +120,12 @@ async function createTask(request, response) {
     action: "CREATED",
     toValue: task.status,
   });
+  await TaskLog.create({
+    taskId: task._id,
+    actorId: actor.id,
+    action: "ASSIGNED",
+    toValue: assignee._id.toString(),
+  });
 
   response.status(201).json(task);
 }
@@ -104,6 +136,7 @@ async function changeTaskStatus(request, response) {
 
   const task = await Task.findById(request.params.id);
   if (!task) throw httpError(404, "Task not found");
+  assertTaskAccess(task, actor, "update");
 
   const nextStatus = request.body && request.body.status;
   const currentIndex = TASK_STATUSES.indexOf(task.status);
@@ -155,6 +188,9 @@ async function assignTask(request, response) {
   ]);
   if (!task) throw httpError(404, "Task not found");
   if (!assignee) throw httpError(404, "Assignee not found");
+  if (assignee.role !== "Employee" || !assignee.loginId) {
+    throw httpError(400, "Tasks can be assigned only to active Employee accounts");
+  }
 
   const previousAssignee = task.assigneeId ? task.assigneeId.toString() : "";
   task.assigneeId = assignee._id;
@@ -172,9 +208,11 @@ async function assignTask(request, response) {
 }
 
 async function getTaskActivity(request, response) {
+  const actor = requireActor(request);
   validateId(request.params.id);
-  const task = await Task.exists({ _id: request.params.id });
+  const task = await Task.findById(request.params.id);
   if (!task) throw httpError(404, "Task not found");
+  assertTaskAccess(task, actor, "view activity for");
 
   const [logs, comments] = await Promise.all([
     TaskLog.find({ taskId: request.params.id })
@@ -203,8 +241,9 @@ async function createComment(request, response) {
       : "";
   if (!content) throw httpError(400, "content is required");
 
-  const task = await Task.exists({ _id: request.params.id });
+  const task = await Task.findById(request.params.id);
   if (!task) throw httpError(404, "Task not found");
+  assertTaskAccess(task, actor, "comment on");
 
   const comment = await Comment.create({
     taskId: request.params.id,
@@ -216,6 +255,7 @@ async function createComment(request, response) {
 }
 
 async function searchTasks(request, response) {
+  const actor = requireActor(request);
   const query = request.body && request.body.query;
   if (typeof query !== "string" || !query.trim()) {
     throw httpError(400, "query is required");
@@ -225,17 +265,25 @@ async function searchTasks(request, response) {
   const queryVector = await generateEmbedding(searchText);
 
   try {
-    const vectorResults = await Task.aggregate([
+    const vectorPipeline = [
       {
         $vectorSearch: {
           index: "task_vector_index",
           path: "embedding",
           queryVector,
           numCandidates: 50,
-          limit: 10,
+          limit: actor.role === "Employee" ? 50 : 10,
         },
       },
-    ]);
+    ];
+    if (actor.role === "Employee") {
+      vectorPipeline.push(
+        { $match: { assigneeId: new mongoose.Types.ObjectId(actor.id) } },
+        { $limit: 10 },
+      );
+    }
+
+    const vectorResults = await Task.aggregate(vectorPipeline);
 
     if (vectorResults.length > 0) {
       const populatedResults = await Task.populate(vectorResults, [
@@ -250,6 +298,7 @@ async function searchTasks(request, response) {
 
   const escapedQuery = escapeRegex(searchText);
   const textResults = await Task.find({
+    ...taskScopeForActor(actor),
     $or: [
       { title: { $regex: escapedQuery, $options: "i" } },
       { description: { $regex: escapedQuery, $options: "i" } },
@@ -271,4 +320,6 @@ module.exports = {
   getTaskActivity,
   getTasks,
   searchTasks,
+  assertTaskAccess,
+  taskScopeForActor,
 };

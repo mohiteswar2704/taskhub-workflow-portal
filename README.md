@@ -1,76 +1,135 @@
 # TaskHub Workflow Portal
 
-TaskHub is a small task workflow app with a React Kanban board, a Node.js/Express API, MongoDB persistence, role-aware task actions, activity history, comments, and semantic task search.
+TaskHub is a full-stack task workflow management application for teams. Administrators manage accounts, Managers create and assign work, and Employees track and update their assigned tasks. Tasks, comments, and activity history are stored in MongoDB.
 
 ## Features
 
-- Five workflow stages: Backlog, Todo, In Progress, Review, and Done.
-- Sequential status transitions; only Admins and Managers can move a task from Review to Done.
-- Admin/Manager-only assignment. The Viewer role is read-only.
-- Task creation with a 384-dimensional embedding and an initial audit log.
-- User and task filters, assignment, comments, and a chronological activity timeline.
-- Atlas Vector Search with a title/description regex fallback if the vector index is unavailable.
-- A demo role switcher, workflow progress summary, semantic search presets, task modal, and activity panel.
+- Account-ID sign-in with Admin, Manager, and Employee roles.
+- Admin tools for creating Manager and Employee accounts.
+- Role-specific dashboards; Employees only see tasks assigned to them.
+- Five-stage Kanban workflow: **Backlog → Todo → In Progress → Review → Done**.
+- Sequential status transitions, with Admin/Manager approval required to move a task from Review to Done.
+- Task creation with a required Employee assignee.
+- Workflow progress summary and periodic refresh so changes appear across dashboards.
+- Task detail view with reassignment, comments, and chronological activity history.
+- Natural-language task search using 384-dimensional embeddings and MongoDB Atlas Vector Search, with a text-search fallback.
 
-## Technology and architecture
+## Technologies
 
 - **Frontend:** React, Vite, Axios, Lucide React.
-- **Backend:** Node.js, Express, Mongoose, Transformers.js.
-- **Database:** MongoDB Atlas (or local MongoDB for development).
-- `frontend/src/api/taskApi.js` owns API calls and attaches the active user's `x-user-id`.
-- `backend/server.js` loads dotenv, connects with `src/config/db.js`, applies the role guard to task routes, and mounts the API routers.
-- `backend/src/controllers/taskController.js` contains task and activity operations; Mongoose schemas live in `backend/src/models/`.
-- `backend/src/seed/seedData.js` idempotently seeds demo users and tasks.
+- **Backend:** Node.js, Express, Mongoose, bcryptjs, JSON Web Tokens, and Transformers.js.
+- **Embedding model:** `Xenova/all-MiniLM-L6-v2` (384 dimensions).
+- **Database:** MongoDB, including Atlas Vector Search for ranked semantic search.
+- **Validation:** Node's built-in test runner and Oxlint.
 
-## Setup and run
+## Architecture
 
-Use separate terminals from the repository root.
+```mermaid
+flowchart LR
+  User[User] --> UI[React and Vite frontend]
+  UI -->|JSON requests with bearer token| API[Express API]
+  API --> Auth[JWT authentication and role guards]
+  Auth --> Controllers[Auth, user, and task controllers]
+  Controllers --> Models[Mongoose models]
+  Models --> DB[(MongoDB)]
+  Controllers --> Embed[Transformers.js embedding service]
+  Controllers -->|Vector search aggregation| DB
+```
 
-### Backend
+The frontend API client in `frontend/src/api/taskApi.js` attaches the current bearer token. Express routes apply authentication and role checks before controllers access the Mongoose models. Task creation and status changes generate embeddings; semantic queries use the Atlas Search index when configured.
+
+Main code areas:
+
+- `frontend/src/` — React application, login, dashboards, and API client.
+- `backend/server.js` — Express setup, MongoDB connection, routes, and error handling.
+- `backend/src/routes/` and `backend/src/controllers/` — API endpoints and business rules.
+- `backend/src/middleware/` — JWT authentication and role authorization.
+- `backend/src/models/` — User, Task, TaskLog, and Comment schemas.
+- `backend/src/services/` — Authentication and embedding services.
+- `backend/src/seed/seedData.js` — Development seed data and demo accounts.
+
+## Setup and installation
+
+### Prerequisites
+
+- Node.js and npm.
+- A MongoDB Atlas cluster or a local MongoDB instance.
+- For ranked semantic search, an Atlas Vector Search index (configuration below).
+
+### Configure and start the backend
+
+From the repository root, open a terminal:
 
 ```powershell
 cd backend
 npm install
+Copy-Item .env.example .env
 ```
 
-Create `backend/.env` from `.env.example` only if you do not already have one. For Atlas, set `MONGODB_URI` to the connection string for your cluster. The server and seed script accept `MONGODB_URI` and pass it to the existing `config/db.js` connection helper.
+If `backend/.env` already exists, edit it instead of overwriting it. Set `MONGODB_URI` to the intended database and set a long, unique `JWT_SECRET`. For Atlas, include a database name in the URI, such as `/taskhub`; the database selected in Atlas Data Explorer must match the name in this URI.
+
+Example format (replace the placeholders; do not commit credentials):
+
+```text
+MONGODB_URI=mongodb+srv://<username>:<password>@<cluster>/<database>?retryWrites=true&w=majority
+JWT_SECRET=<long-random-secret>
+PORT=5000
+```
+
+For a fresh development database, seed the demo users and tasks, then start the API:
 
 ```powershell
 node src/seed/seedData.js
-$env:PORT = "5000"
-node server.js
+npm start
 ```
 
-The seed creates or updates four demo users (Admin, Manager, Developer, Viewer), eight tasks across all five stages, 384-value embeddings, initial task logs, and comments. Re-running it replaces only its eight `[Seed]` tasks and their activity. It verifies the `users`, `tasks`, `tasklogs`, and `comments` collections.
+The seed command prints the generated account IDs. In development, the Admin password is `admin`; Manager and Employee passwords default to their uppercase account IDs. These are demo-only credentials. Rerunning the seed refreshes the seeded `[Seed]` tasks and resets Manager/Employee passwords to their IDs, while preserving non-seed tasks and the Admin password. Do not run development seeding against a production database.
 
-### Frontend
+For production, configure `JWT_SECRET` and the appropriate `TASKHUB_DEFAULT_ADMIN_PASSWORD`, `TASKHUB_DEFAULT_MANAGER_PASSWORD`, and `TASKHUB_DEFAULT_EMPLOYEE_PASSWORD` values before seeding. Production account creation also requires a custom password.
+
+### Configure and start the frontend
+
+In a second terminal from the repository root:
 
 ```powershell
 cd frontend
 npm install
+Copy-Item .env.example .env
 npm run dev
 ```
 
-`frontend/.env.example` sets `VITE_API_URL=http://localhost:5000/api`. The ignored `frontend/.env` is configured with the same local URL.
+The default `VITE_API_URL` is `http://localhost:5000/api`. Open the Vite URL printed in the terminal (normally `http://localhost:5173`).
 
-## API overview
+### Sign in and use the app
 
-Task reads and writes require a valid `x-user-id` header. The API resolves it to a user and exposes that document as `req.user`.
+1. Sign in with the Admin account ID printed by the seed command and its development password (`admin`).
+2. Admins can create Manager and Employee accounts. Each receives a generated `MGR-####` or `EMP-####` ID. In development, the password defaults to the generated ID unless a custom password is supplied.
+3. Managers create tasks and choose an active Employee assignee. Employees sign in with their own account ID to view and advance assigned work.
+4. Open a task to reassign it (Admin/Manager), add comments, and review its activity timeline.
 
-| Method | Path | Purpose |
-| --- | --- | --- |
-| GET | `/api/users` | List users sorted by name |
-| GET | `/api/tasks?status=&priority=` | List filtered tasks with assignee and creator |
-| POST | `/api/tasks` | Create a task and `CREATED` log |
-| POST | `/api/tasks/search` | Semantic task search |
-| PATCH | `/api/tasks/:id/status` | Move to the next workflow stage |
-| PATCH | `/api/tasks/:id/assign` | Assign a task (Admin/Manager) |
-| GET | `/api/tasks/:id/activity` | Read comments and task logs chronologically |
-| POST | `/api/tasks/:id/comments` | Add a comment |
+## Screenshots
 
-## Atlas Vector Search index
+The screenshots below are also available in the repository's [`screenshots/`](./screenshots/) folder.
 
-Create a Search index on the `tasks` collection named `task_vector_index` with a Vector Search definition:
+### Workflow board
+
+![TaskHub Kanban board and progress summary](./screenshots/workflow-board.png)
+
+### Role enforcement
+
+![Role-based task permission example](./screenshots/role-enforcement.png)
+
+### Semantic search
+
+![Natural-language task search results](./screenshots/semantic-search.png)
+
+### Task activity and comments
+
+![Task details, comments, and chronological activity](./screenshots/task-activity.png)
+
+## Atlas Vector Search setup
+
+In MongoDB Atlas, create a Vector Search index named `task_vector_index` on the `tasks` collection:
 
 ```json
 {
@@ -85,47 +144,40 @@ Create a Search index on the `tasks` collection named `task_vector_index` with a
 }
 ```
 
-Atlas indexing is asynchronous; wait until the index is queryable before testing semantic matches. The API falls back to case-insensitive title/description matching if the vector index is missing or returns no matches.
+Wait until Atlas reports the index as queryable before testing vector matches. If the index is missing or a search returns no vector results, the API falls back to case-insensitive matching on task titles and descriptions.
 
-## Screenshots
+## Tests and checks
 
-![Task board and progress summary](docs/screenshots/workflow-board.png)
+Run the backend tests:
 
-![Role-based assignment denial](docs/screenshots/role-enforcement.png)
+```powershell
+cd backend
+npm test
+```
 
-![Semantic search results](docs/screenshots/semantic-search.png)
+Run the frontend lint and production build:
 
-![Task comments and chronological activity](docs/screenshots/task-activity.png)
+```powershell
+cd frontend
+npm run lint
+npm run build
+```
 
-## AI Development Experience (Code0)
+## AI Development Experience — Code0
 
-### Activity 1: Backend seed and Atlas verification
+Code0 was used as an AI coding assistant throughout development to implement and refine features, investigate errors, and prepare verification and documentation. Generated changes were reviewed and checked with tests, browser flows, and database/API verification. Specific Code0 tasks included:
 
-* **AI-assisted implementation:** Added an idempotent seed script with four role examples, eight stage-distributed tasks, generated embeddings, logs, and comments.
-* **Independently verified:** Ran the seed against Atlas and confirmed all four collections were present.
-* **Final outcome:** Demo users and workflow data are available for local UI and API checks.
+1. **Backend foundation and seed data:** Set up the Express/Mongoose structure, workflow models, demo users/tasks, embeddings, logs, and comments.
+2. **Workflow API and permissions:** Implemented task creation, assignment, sequential status changes, audit activity, comments, and semantic search with a fallback.
+3. **React workflow interface:** Built the Kanban board, progress summary, task creation and detail dialogs, assignment controls, comments, activity timeline, and search UI.
+4. **Authentication and role dashboards:** Added account-ID login, bcrypt password hashing, JWT authentication, Admin-created accounts, role-specific task access, and dashboard refresh.
+5. **Verification and delivery documentation:** Used Code0 to help diagnose startup and login issues, add seed/password migration support, exercise role rules, and prepare the README and screenshots.
 
-### Activity 2: Workflow API and permissions
-
-* **AI-assisted implementation:** Connected the role guard to task routes and exercised task transitions, assignment, comments, and semantic search.
-* **Independently verified:** Developer review completion and assignment returned 403; an invalid stage jump returned 400; Admin assignment and Manager forward transition succeeded.
-* **Final outcome:** Task actions and activity are backed by MongoDB and attributed to the active user.
-
-### Activity 3: React workflow UI
-
-* **AI-assisted implementation:** Built the Vite UI, active-user switcher, progress summary, five-column board, task form, details/activity modal, and semantic search presets.
-* **Independently verified:** Created a task in the UI, refreshed the page, and confirmed it remained visible.
-* **Final outcome:** The UI reads and writes through the API client with the active user's ID header.
-
-### Activity 4: Search and end-to-end checks
-
-* **AI-assisted implementation:** Configured the `task_vector_index` Vector Search index and added project screenshots and setup documentation.
-* **Independently verified:** Natural-language preset queries returned matches; the activity endpoint returned both comments and task logs in timestamp order.
-* **Final outcome:** The local app, seeded Atlas data, and documented demo workflow are ready to run.
+See [`CODE0_NOTES.md`](./CODE0_NOTES.md) for the development activity log and verification notes.
 
 ## Known limitations
 
-- The role switcher sends `x-user-id` as a demo identity selector; it is **not authentication** and can be spoofed. Add real authentication before exposing the API publicly.
-- The seed users have demo-only password hashes and no login flow is implemented.
-- Semantic search requires a queryable Atlas Vector Search index. The fallback is literal regex matching, not semantic ranking.
+- ID-matched Manager/Employee passwords and the default Admin password are weak development conveniences; configure custom passwords before deployment.
+- Password reset and account deactivation are not implemented.
+- Semantic ranking requires a queryable Atlas Vector Search index. The fallback is text matching rather than semantic ranking.
 - The embedding model may need to download on first use.

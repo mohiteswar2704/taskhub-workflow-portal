@@ -9,16 +9,16 @@ const User = require("../src/models/User");
 const validUserId = "507f1f77bcf86cd799439011";
 const validTaskId = "507f1f77bcf86cd799439012";
 
-test("User defaults to Developer and rejects roles outside the supported set", async () => {
+test("User defaults to Employee and accepts only account roles", async () => {
   const user = new User({
     name: "Casey User",
     email: "casey@example.com",
     passwordHash: "hashed-password",
   });
 
-  assert.equal(user.role, "Developer");
+  assert.equal(user.role, "Employee");
 
-  user.role = "Guest";
+  user.role = "Viewer";
   await assert.rejects(user.validate(), (error) => Boolean(error.errors.role));
 });
 

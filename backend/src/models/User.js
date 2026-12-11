@@ -1,12 +1,19 @@
 const mongoose = require("mongoose");
 
-const USER_ROLES = ["Admin", "Manager", "Developer", "Viewer"];
+const USER_ROLES = ["Admin", "Manager", "Employee"];
 const userSchema = new mongoose.Schema(
   {
     name: {
       type: String,
       required: true,
       trim: true,
+    },
+    loginId: {
+      type: String,
+      trim: true,
+      lowercase: true,
+      unique: true,
+      sparse: true,
     },
     email: {
       type: String,
@@ -23,7 +30,7 @@ const userSchema = new mongoose.Schema(
     role: {
       type: String,
       enum: USER_ROLES,
-      default: "Developer",
+      default: "Employee",
       required: true,
     },
   },

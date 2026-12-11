@@ -45,16 +45,13 @@ button:disabled { opacity: .58; cursor: not-allowed; }
 .workspace-dot { width: 8px; height: 8px; background: #51b58c; border-radius: 50%; }
 .slash { color: #c1c6d1; }
 .topbar-actions { margin-left: auto; display: flex; align-items: center; gap: 13px; }
-.role-select-wrap {
-  position: relative; display: flex; align-items: center; gap: 10px; padding: 6px 30px 6px 11px;
-  background: #f7f8fb; border: 1px solid #e8ebf2; border-radius: 9px;
+.signed-in-user { display: grid; gap: 3px; text-align: right; color: #354057; font-size: 11px; font-weight: 650; }
+.signed-in-user strong { color: #8791a5; font-size: 9px; font-weight: 600; }
+.logout-button {
+  display: inline-flex; align-items: center; gap: 6px; border: 1px solid #e4e8f0;
+  border-radius: 8px; padding: 8px 10px; color: #59657b; background: #fff; font-size: 10px;
 }
-.role-caption { color: #8d96a8; font-size: 11px; }
-.role-select-wrap select {
-  border: 0; outline: 0; background: transparent; appearance: none; color: #30394f;
-  font-size: 12px; font-weight: 700; max-width: 180px; cursor: pointer;
-}
-.select-chevron { position: absolute; right: 9px; color: #8992a4; pointer-events: none; }
+.logout-button:hover { color: #314fbf; border-color: #bdc9ef; }
 .user-avatar,.comment-avatar {
   border-radius: 50%; display: grid; place-items: center; color: #4a5eaf;
   background: #e7ebff; font-size: 11px; font-weight: 700;
@@ -101,6 +98,33 @@ h1,h2,h3,h4,p { margin-top: 0; }
 .stage-dot.slate { background: #9da6b6; }.stage-dot.blue { background: #6582f0; }
 .stage-dot.amber { background: #e9aa4d; }.stage-dot.violet { background: #9274df; }
 .stage-dot.green { background: #47ad82; }
+
+.accounts-panel {
+  margin-top: 18px; padding: 20px 22px; background: var(--surface);
+  border: 1px solid var(--line); border-radius: 13px; box-shadow: var(--shadow);
+}
+.accounts-heading h2 { margin: 5px 0 3px; font-size: 17px; }
+.accounts-heading p { margin: 0; color: #8993a5; font-size: 11px; }
+.account-form {
+  display: grid; grid-template-columns: 1.1fr .75fr 1.15fr auto;
+  align-items: end; gap: 10px; margin-top: 17px;
+}
+.account-form label { display: grid; gap: 6px; color: #626e83; font-size: 10px; font-weight: 650; }
+.account-form input,.account-form select {
+  min-width: 0; height: 37px; border: 1px solid #e1e6ef; border-radius: 7px;
+  padding: 0 9px; outline: 0; color: #46536a; background: #fff; font-size: 10px;
+}
+.account-form input:focus,.account-form select:focus { border-color: #90a4e7; }
+.account-form .primary-button { height: 37px; padding: 0 12px; white-space: nowrap; font-size: 10px; }
+.account-list { display: grid; grid-template-columns: repeat(auto-fit,minmax(210px,1fr)); gap: 8px; margin-top: 17px; }
+.account-row {
+  min-width: 0; display: flex; align-items: center; gap: 8px; padding: 9px 10px;
+  border: 1px solid #edf0f5; border-radius: 8px; color: #526077; font-size: 10px;
+}
+.account-row .mini-avatar { width: 25px; height: 25px; font-size: 8px; }
+.account-row strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account-role { color: #939bad; font-size: 9px; }
+.account-row code { margin-left: auto; color: #5267ad; font-size: 9px; }
 
 .search-panel {
   margin-top: 18px; padding: 18px 22px 15px; border: 1px solid #e4e9fb; border-radius: 13px;
@@ -234,6 +258,7 @@ h1,h2,h3,h4,p { margin-top: 0; }
 .modal-form input:focus,.modal-form textarea:focus,.modal-form select:focus,.comment-form input:focus,.assignee-form select:focus {
   border-color: #9aabf2; box-shadow: 0 0 0 3px rgba(86,111,225,.09);
 }
+.form-hint { color: #8993a5; font-size: 10px; font-weight: 400; }
 .modal-actions { display: flex; justify-content: end; gap: 9px; margin-top: 3px; }
 .secondary-button { border: 1px solid #e2e6ee; border-radius: 7px; padding: 9px 13px; color: #707a8d; background: white; font-size: 11px; }
 .task-detail { display: grid; grid-template-columns: minmax(0,1fr) 230px; }
@@ -282,15 +307,20 @@ h1,h2,h3,h4,p { margin-top: 0; }
 @media (max-width: 760px) {
   .topbar { height: 62px; padding: 0 16px; gap: 15px; }
   .workspace-label { display: none; }
-  .role-select-wrap { gap: 5px; padding-left: 7px; }
-  .role-caption { display: none; }
-  .role-select-wrap select { max-width: 145px; }
+  .topbar-actions { gap: 8px; }
+  .signed-in-user { max-width: 110px; }
+  .signed-in-user span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .logout-button { padding: 7px; font-size: 0; }
+  .logout-button svg { width: 16px; height: 16px; }
   .page-content { padding: 30px 16px 50px; }
   .welcome-row { align-items: start; gap: 16px; }
   .welcome-row h1 { font-size: 27px; }
   .welcome-copy { max-width: 310px; font-size: 11px; }
   .welcome-row > .primary-button { flex: 0 0 auto; padding: 10px; font-size: 0; gap: 0; }
   .welcome-row > .primary-button svg { width: 18px; height: 18px; }
+  .account-form { grid-template-columns: 1fr 1fr; }
+  .account-form label:nth-child(3) { grid-column: 1 / -1; }
+  .account-form .primary-button { grid-column: 1 / -1; }
   .overview-card { grid-template-columns: 1fr; gap: 16px; }
   .progress-area { padding: 14px 0 0; border: 0; border-top: 1px solid var(--line); }
   .stage-counts { grid-column: auto; display: grid; grid-template-columns: repeat(3,1fr); gap: 11px 4px; }

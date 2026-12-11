@@ -6,6 +6,6 @@ const TASK_STATUSES = [
   "Done",
 ];
 
-const USER_ROLES = ["Admin", "Manager", "Developer", "Viewer"];
+const USER_ROLES = ["Admin", "Manager", "Employee"];
 
 module.exports = { TASK_STATUSES, USER_ROLES };

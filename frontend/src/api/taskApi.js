@@ -6,9 +6,9 @@ const client = axios.create({
 });
 
 client.interceptors.request.use((config) => {
-  const activeUserId = localStorage.getItem("taskhub.activeUserId");
-  if (activeUserId) {
-    config.headers["x-user-id"] = activeUserId;
+  const token = localStorage.getItem("taskhub.authToken");
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`;
   }
   return config;
 });
@@ -18,8 +18,28 @@ function getErrorMessage(error) {
 }
 
 export const taskApi = {
+  async getSetupStatus() {
+    const { data } = await client.get("/auth/setup-status");
+    return data;
+  },
+  async setupAdmin(credentials) {
+    const { data } = await client.post("/auth/setup", credentials);
+    return data;
+  },
+  async login(credentials) {
+    const { data } = await client.post("/auth/login", credentials);
+    return data;
+  },
+  async getCurrentUser() {
+    const { data } = await client.get("/auth/me");
+    return data;
+  },
   async getUsers() {
     const { data } = await client.get("/users");
+    return data;
+  },
+  async createUser(user) {
+    const { data } = await client.post("/users", user);
     return data;
   },
   async getTasks(params = {}) {
@@ -50,12 +70,14 @@ export const taskApi = {
     const { data } = await client.post("/tasks/search", { query });
     return data;
   },
-  setActiveUserId(userId) {
-    if (userId) {
-      localStorage.setItem("taskhub.activeUserId", userId);
-    } else {
-      localStorage.removeItem("taskhub.activeUserId");
-    }
+  setToken(token) {
+    localStorage.setItem("taskhub.authToken", token);
+  },
+  getToken() {
+    return localStorage.getItem("taskhub.authToken");
+  },
+  clearToken() {
+    localStorage.removeItem("taskhub.authToken");
   },
   getErrorMessage,
 };

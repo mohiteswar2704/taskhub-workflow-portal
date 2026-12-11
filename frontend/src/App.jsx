@@ -1,10 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   ArrowRight,
   CalendarDays,
   Check,
-  ChevronDown,
   Circle,
   CircleCheck,
   CircleDashed,
@@ -15,9 +14,12 @@ import {
   Search,
   ShieldCheck,
   Sparkles,
+  LogOut,
+  UserPlus,
   X,
 } from "lucide-react";
 import { taskApi } from "./api/taskApi";
+import LoginPage from "./LoginPage";
 import "./App.css";
 
 const columns = [
@@ -58,9 +60,12 @@ function messageFrom(error) {
 function App() {
   const [users, setUsers] = useState([]);
   const [activeUser, setActiveUser] = useState(null);
+  const [authStatus, setAuthStatus] = useState("checking");
+  const [setupStatus, setSetupStatus] = useState({ required: false, available: false });
   const [tasks, setTasks] = useState([]);
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState("");
+  const noticeTimer = useRef(null);
   const [query, setQuery] = useState("");
   const [searchResults, setSearchResults] = useState(null);
   const [searching, setSearching] = useState(false);
@@ -70,10 +75,17 @@ function App() {
   const [assigneeId, setAssigneeId] = useState("");
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [creatingAccount, setCreatingAccount] = useState(false);
+  const [accountForm, setAccountForm] = useState({
+    name: "",
+    role: "Employee",
+    password: "",
+  });
   const [form, setForm] = useState({
     title: "",
     description: "",
     priority: "Medium",
+    assigneeId: "",
   });
 
   const selectedTask = tasks.find((task) => task._id === selectedTaskId);
@@ -99,39 +111,93 @@ function App() {
   useEffect(() => {
     let active = true;
 
-    async function loadWorkspace() {
+    async function restoreSession() {
       try {
-        const people = await taskApi.getUsers();
-        if (!active) return;
-        setUsers(people);
-
-        const savedId = localStorage.getItem("taskhub.activeUserId");
-        const current =
-          people.find((person) => person._id === savedId) ||
-          people.find((person) => person.role === "Admin") ||
-          people[0];
-
-        if (!current) {
-          setNotice("No users found. Seed the database to get started.");
-          return;
+        if (taskApi.getToken()) {
+          try {
+            const currentUser = await taskApi.getCurrentUser();
+            if (active) {
+              setActiveUser(currentUser);
+              setAuthStatus("authenticated");
+            }
+            return;
+          } catch (error) {
+            if (error.response?.status !== 401) throw error;
+            taskApi.clearToken();
+          }
         }
 
-        taskApi.setActiveUserId(current._id);
-        setActiveUser(current);
-        const existingTasks = await taskApi.getTasks();
-        if (active) setTasks(existingTasks);
+        const status = await taskApi.getSetupStatus();
+        if (active) {
+          setSetupStatus(status);
+          setAuthStatus("anonymous");
+        }
       } catch (error) {
-        if (active) setNotice(messageFrom(error));
+        if (active) {
+          setNotice(messageFrom(error));
+          setAuthStatus("anonymous");
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+
+    restoreSession();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (authStatus !== "authenticated") return undefined;
+    let active = true;
+
+    async function loadWorkspace() {
+      setLoading(true);
+      try {
+        const [people, existingTasks] = await Promise.all([
+          activeUser?.role === "Employee" ? Promise.resolve([]) : taskApi.getUsers(),
+          taskApi.getTasks(),
+        ]);
+        if (active) {
+          setUsers(people);
+          setTasks(existingTasks);
+          setNotice("");
+        }
+      } catch (error) {
+        if (active) showNotice(messageFrom(error));
       } finally {
         if (active) setLoading(false);
       }
     }
 
     loadWorkspace();
+    const refreshTimer = window.setInterval(() => {
+      taskApi
+        .getTasks()
+        .then((result) => {
+          if (active) setTasks(result);
+        })
+        .catch((error) => {
+          if (active) showNotice(messageFrom(error));
+        });
+      if (activeUser?.role !== "Employee") {
+        taskApi
+          .getUsers()
+          .then((result) => {
+            if (active) setUsers(result);
+          })
+          .catch((error) => {
+            if (active) showNotice(messageFrom(error));
+          });
+      }
+    }, 8000);
+
     return () => {
       active = false;
+      window.clearInterval(refreshTimer);
     };
-  }, []);
+  }, [activeUser, authStatus]);
 
   useEffect(() => {
     if (!selectedTaskId) {
@@ -155,9 +221,11 @@ function App() {
 
   function showNotice(message) {
     setNotice(message);
-    window.clearTimeout(showNotice.timeout);
-    showNotice.timeout = window.setTimeout(() => setNotice(""), 4200);
+    window.clearTimeout(noticeTimer.current);
+    noticeTimer.current = window.setTimeout(() => setNotice(""), 4200);
   }
+
+  useEffect(() => () => window.clearTimeout(noticeTimer.current), []);
 
   function openTask(taskId) {
     setActivity([]);
@@ -166,23 +234,58 @@ function App() {
     setSelectedTaskId(taskId);
   }
 
-  async function changeActiveUser(event) {
-    const user = users.find((person) => person._id === event.target.value);
-    if (!user) return;
-
-    taskApi.setActiveUserId(user._id);
+  function finishLogin(user) {
+    setLoading(true);
     setActiveUser(user);
+    setSetupStatus({ required: false, available: false });
+    setAuthStatus("authenticated");
+    setNotice("");
+  }
+
+  function logout() {
+    taskApi.clearToken();
+    setActiveUser(null);
+    setUsers([]);
+    setTasks([]);
+    setActivity([]);
+    setComment("");
+    setQuery("");
+    setSearchResults(null);
+    setSelectedTaskId(null);
+    setAuthStatus("anonymous");
+  }
+
+  async function submitAccount(event) {
+    event.preventDefault();
+    setCreatingAccount(true);
     setNotice("");
     try {
-      await refreshTasks();
-      setSelectedTaskId(null);
-      setActivity([]);
+      const createdUser = await taskApi.createUser({
+        name: accountForm.name,
+        role: accountForm.role,
+        ...(accountForm.password ? { password: accountForm.password } : {}),
+      });
+      setUsers((currentUsers) =>
+        [...currentUsers, createdUser].sort((a, b) => a.name.localeCompare(b.name)),
+      );
+      setAccountForm({ name: "", role: "Employee", password: "" });
+      showNotice(
+        accountForm.password
+          ? `Account created: ${createdUser.loginId}`
+          : `Account created: ${createdUser.loginId}; password matches the ID`,
+      );
     } catch (error) {
       showNotice(messageFrom(error));
+    } finally {
+      setCreatingAccount(false);
     }
   }
 
   async function moveTask(task) {
+    if (activeUser?.role === "Employee" && task.status === "Review") {
+      showNotice("Only Admins and Managers can complete tasks from Review");
+      return;
+    }
     const index = columns.findIndex((column) => column.name === task.status);
     const nextStatus = columns[index + 1]?.name;
     if (!nextStatus) return;
@@ -206,8 +309,9 @@ function App() {
         title: form.title.trim(),
         description: form.description.trim(),
         priority: form.priority,
+        assigneeId: form.assigneeId,
       });
-      setForm({ title: "", description: "", priority: "Medium" });
+      setForm({ title: "", description: "", priority: "Medium", assigneeId: "" });
       setIsCreateOpen(false);
       await refreshTasks();
       showNotice("Task created");
@@ -266,6 +370,25 @@ function App() {
 
   const displayedTasks = searchResults === null ? tasks : searchResults;
 
+  if (authStatus === "checking") {
+    return <div className="board-loading">Connecting to your workspace…</div>;
+  }
+
+  if (authStatus === "anonymous") {
+    return (
+      <LoginPage
+        setupRequired={setupStatus.required}
+        setupAvailable={setupStatus.available}
+        connectionError={notice}
+        onAuthenticated={finishLogin}
+      />
+    );
+  }
+
+  const canManageTasks = activeUser?.role === "Admin" || activeUser?.role === "Manager";
+  const isAdmin = activeUser?.role === "Admin";
+  const employees = users.filter((user) => user.role === "Employee");
+
   return (
     <div className="app-shell">
       <header className="topbar">
@@ -278,25 +401,16 @@ function App() {
           Product team <span className="slash">/</span> Workflow
         </div>
         <div className="topbar-actions">
-          <label className="role-select-wrap">
-            <span className="role-caption">Working as</span>
-            <select
-              aria-label="Switch active role"
-              value={activeUser?._id || ""}
-              onChange={changeActiveUser}
-              disabled={!users.length}
-            >
-              {users.map((user) => (
-                <option key={user._id} value={user._id}>
-                  {user.name} · {user.role}
-                </option>
-              ))}
-            </select>
-            <ChevronDown className="select-chevron" size={14} />
-          </label>
+          <div className="signed-in-user">
+            <span>{activeUser?.name}</span>
+            <strong>{activeUser?.role} · {activeUser?.loginId}</strong>
+          </div>
           <div className="user-avatar" title={activeUser?.name || "Active user"}>
             {initials(activeUser?.name)}
           </div>
+          <button className="logout-button" onClick={logout}>
+            <LogOut size={15} /> Sign out
+          </button>
         </div>
       </header>
 
@@ -304,14 +418,18 @@ function App() {
         <section className="welcome-row">
           <div>
             <div className="eyebrow"><span className="eyebrow-line" /> TEAM WORKSPACE</div>
-            <h1>Good work, together.</h1>
+            <h1>{activeUser?.role === "Employee" ? "Your work, at a glance." : "Good work, together."}</h1>
             <p className="welcome-copy">
-              A clear view of what&apos;s moving, what&apos;s next, and what needs you.
+              {activeUser?.role === "Employee"
+                ? "Track your assigned tasks and keep your team up to date."
+                : "A clear view of what's moving, what's next, and what needs you."}
             </p>
           </div>
-          <button className="primary-button" onClick={() => setIsCreateOpen(true)}>
-            <Plus size={17} /> Create task
-          </button>
+          {canManageTasks && (
+            <button className="primary-button" onClick={() => setIsCreateOpen(true)}>
+              <Plus size={17} /> Create task
+            </button>
+          )}
         </section>
 
         <section className="overview-card" aria-label="Workflow progress summary">
@@ -341,6 +459,69 @@ function App() {
             ))}
           </div>
         </section>
+
+        {isAdmin && (
+          <section className="accounts-panel" aria-label="Manage team accounts">
+            <div className="accounts-heading">
+              <div>
+                <span className="small-label">ADMINISTRATION</span>
+                <h2>Team accounts</h2>
+                <p>In development, the password defaults to the ID; production requires a custom password.</p>
+              </div>
+            </div>
+            <form className="account-form" onSubmit={submitAccount}>
+              <label>
+                Name
+                <input
+                  value={accountForm.name}
+                  onChange={(event) =>
+                    setAccountForm({ ...accountForm, name: event.target.value })
+                  }
+                  placeholder="Employee name"
+                  required
+                />
+              </label>
+              <label>
+                Role
+                <select
+                  value={accountForm.role}
+                  onChange={(event) =>
+                    setAccountForm({ ...accountForm, role: event.target.value })
+                  }
+                >
+                  <option value="Employee">Employee</option>
+                  <option value="Manager">Manager</option>
+                </select>
+              </label>
+              <label>
+                Custom password (optional)
+                <input
+                  type="password"
+                  minLength={10}
+                  value={accountForm.password}
+                  onChange={(event) =>
+                    setAccountForm({ ...accountForm, password: event.target.value })
+                  }
+                  placeholder="Blank uses account ID"
+                />
+              </label>
+              <button className="primary-button" type="submit" disabled={creatingAccount}>
+                <UserPlus size={16} />
+                {creatingAccount ? "Creating…" : "Create account"}
+              </button>
+            </form>
+            <div className="account-list">
+              {users.map((user) => (
+                <div className="account-row" key={user._id}>
+                  <span className="mini-avatar avatar-0">{initials(user.name)}</span>
+                  <strong>{user.name}</strong>
+                  <span className="account-role">{user.role}</span>
+                  <code>{user.loginId?.toUpperCase()}</code>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
 
         <section className="search-panel" aria-label="Semantic task search">
           <div className="search-head">
@@ -413,6 +594,7 @@ function App() {
                     task={task}
                     onOpen={() => openTask(task._id)}
                     onMove={moveTask}
+                    canCompleteReview={canManageTasks}
                   />
                 ))}
               </div>
@@ -425,19 +607,23 @@ function App() {
         <section className="board-section">
           <div className="board-heading">
             <div>
-              <div className="eyebrow"><span className="eyebrow-line" /> YOUR BOARD</div>
-              <h2>Task workflow</h2>
+              <div className="eyebrow"><span className="eyebrow-line" /> {canManageTasks ? "TEAM BOARD" : "YOUR BOARD"}</div>
+              <h2>{canManageTasks ? "Task workflow" : "My tasks"}</h2>
             </div>
             <div className="board-meta">
-              <span className="people-stack">
-                {users.slice(0, 4).map((user, index) => (
-                  <span className={`mini-avatar avatar-${index}`} key={user._id}>
-                    {initials(user.name)}
+              {canManageTasks && (
+                <>
+                  <span className="people-stack">
+                    {users.slice(0, 4).map((user, index) => (
+                      <span className={`mini-avatar avatar-${index}`} key={user._id}>
+                        {initials(user.name)}
+                      </span>
+                    ))}
                   </span>
-                ))}
-              </span>
-              <span>{users.length} teammates</span>
-              <span className="meta-divider" />
+                  <span>{users.length} teammates</span>
+                  <span className="meta-divider" />
+                </>
+              )}
               <span className="board-total">{tasks.length} tasks</span>
             </div>
           </div>
@@ -461,7 +647,7 @@ function App() {
                         <h3>{column.name}</h3>
                         <span className="column-count">{columnTasks.length}</span>
                       </div>
-                      {column.name === "Backlog" && (
+                      {column.name === "Backlog" && canManageTasks && (
                         <button
                           className="icon-button"
                           aria-label="Create task"
@@ -478,6 +664,7 @@ function App() {
                           task={task}
                           onOpen={() => openTask(task._id)}
                           onMove={moveTask}
+                          canCompleteReview={canManageTasks}
                         />
                       ))}
                       {!columnTasks.length && (
@@ -521,6 +708,26 @@ function App() {
               />
             </label>
             <label>
+              Assign to
+              <select
+                value={form.assigneeId}
+                onChange={(event) =>
+                  setForm({ ...form, assigneeId: event.target.value })
+                }
+                required
+              >
+                <option value="" disabled>Select an employee</option>
+                {employees.map((employee) => (
+                  <option key={employee._id} value={employee._id}>
+                    {employee.name} · {employee.loginId?.toUpperCase()}
+                  </option>
+                ))}
+              </select>
+              {!employees.length && (
+                <span className="form-hint">Create an Employee account before creating a task.</span>
+              )}
+            </label>
+            <label>
               Priority
               <select
                 value={form.priority}
@@ -539,7 +746,11 @@ function App() {
               >
                 Cancel
               </button>
-              <button className="primary-button" type="submit" disabled={creating}>
+              <button
+                className="primary-button"
+                type="submit"
+                disabled={creating || !employees.length || !form.assigneeId}
+              >
                 <Plus size={16} /> {creating ? "Creating…" : "Create task"}
               </button>
             </div>
@@ -602,23 +813,29 @@ function App() {
               </div>
               <div className="sidebar-field">
                 <span className="small-label">ASSIGNEE</span>
-                <form className="assignee-form" onSubmit={saveAssignee}>
-                  <select
-                    value={assigneeId}
-                    onChange={(event) => setAssigneeId(event.target.value)}
-                    aria-label="Select assignee"
-                  >
-                    <option value="">Unassigned</option>
-                    {users.map((user) => (
-                      <option key={user._id} value={user._id}>
-                        {user.name} · {user.role}
-                      </option>
-                    ))}
-                  </select>
-                  <button type="submit" disabled={!assigneeId} aria-label="Save assignee">
-                    <Check size={15} />
-                  </button>
-                </form>
+                {canManageTasks ? (
+                  <form className="assignee-form" onSubmit={saveAssignee}>
+                    <select
+                      value={assigneeId}
+                      onChange={(event) => setAssigneeId(event.target.value)}
+                      aria-label="Select assignee"
+                    >
+                      <option value="">Unassigned</option>
+                      {employees.map((user) => (
+                        <option key={user._id} value={user._id}>
+                          {user.name} · {user.role}
+                        </option>
+                      ))}
+                    </select>
+                    <button type="submit" disabled={!assigneeId} aria-label="Save assignee">
+                      <Check size={15} />
+                    </button>
+                  </form>
+                ) : (
+                  <div className="person-inline">
+                    {selectedTask.assigneeId?.name || "Unassigned"}
+                  </div>
+                )}
               </div>
               <div className="sidebar-field">
                 <span className="small-label">CREATED BY</span>
@@ -647,7 +864,7 @@ function App() {
   );
 }
 
-function TaskCard({ task, onOpen, onMove }) {
+function TaskCard({ task, onOpen, onMove, canCompleteReview }) {
   const assignee = task.assigneeId && typeof task.assigneeId === "object"
     ? task.assigneeId
     : null;
@@ -677,7 +894,7 @@ function TaskCard({ task, onOpen, onMove }) {
         </div>
         <span className="due-date"><CalendarDays size={13} /> {formatDate(task.dueDate)}</span>
       </div>
-      {task.status !== "Done" && (
+      {task.status !== "Done" && (task.status !== "Review" || canCompleteReview) && (
         <button
           className="advance-button"
           onClick={() => onMove(task)}

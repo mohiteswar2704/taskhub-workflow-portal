@@ -1,41 +1,58 @@
 const mongoose = require("mongoose");
 const User = require("../models/User");
+const { verifyAuthToken } = require("../services/authService");
 
-const WRITE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
-const PRIVILEGED_ROLES = new Set(["Admin", "Manager"]);
+async function authenticate(req, res, next) {
+  const authorization = req.get("authorization") || "";
+  const match = authorization.match(/^Bearer\s+(.+)$/i);
 
-async function roleGuard(req, res, next) {
-  const userId = req.headers["x-user-id"];
-
-  if (!userId || !mongoose.isValidObjectId(userId)) {
-    return res.status(401).json({ message: "A valid x-user-id is required" });
+  if (!match) {
+    return res.status(401).json({ message: "A bearer token is required" });
   }
 
   try {
-    const user = await User.findById(userId);
+    const payload = verifyAuthToken(match[1]);
+    if (!payload.sub || !mongoose.isValidObjectId(payload.sub)) {
+      return res.status(401).json({ message: "Invalid authentication token" });
+    }
+
+    const user = await User.findById(payload.sub);
 
     if (!user) {
-      return res.status(401).json({ message: "User was not found" });
+      return res.status(401).json({ message: "Authentication user was not found" });
     }
 
     req.user = user;
-
-    if (WRITE_METHODS.has(req.method.toUpperCase()) && user.role === "Viewer") {
-      return res.status(403).json({ message: "Viewer role cannot modify data" });
-    }
-
     return next();
   } catch (error) {
+    if (
+      error.name === "TokenExpiredError" ||
+      error.name === "JsonWebTokenError" ||
+      error.name === "NotBeforeError"
+    ) {
+      return res.status(401).json({ message: "Authentication token is invalid or expired" });
+    }
     return next(error);
   }
 }
 
-function requireManagerOrAdmin(req, res, next) {
-  if (!req.user || !PRIVILEGED_ROLES.has(req.user.role)) {
-    return res.status(403).json({ message: "Admin or Manager role is required" });
-  }
+function requireRoles(...roles) {
+  const allowedRoles = new Set(roles);
 
-  return next();
+  return (req, res, next) => {
+    if (!req.user || !allowedRoles.has(req.user.role)) {
+      return res.status(403).json({ message: "You do not have permission to perform this action" });
+    }
+    return next();
+  };
 }
 
-module.exports = { roleGuard, requireManagerOrAdmin };
+const requireAdmin = requireRoles("Admin");
+const requireManagerOrAdmin = requireRoles("Admin", "Manager");
+
+module.exports = {
+  authenticate,
+  requireAdmin,
+  requireManagerOrAdmin,
+  requireRoles,
+};
